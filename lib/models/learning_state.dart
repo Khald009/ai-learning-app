@@ -22,6 +22,8 @@ class LearningState {
   final int totalLoops;
   final double speechRate;
   final Map<String, int> mistakeBank;
+  final double typingAccuracy;
+  final bool isTypingFinished;
   final bool isProcessing;
 
   const LearningState({
@@ -35,6 +37,8 @@ class LearningState {
     this.totalLoops = 3,
     this.speechRate = 1.0,
     this.mistakeBank = const {},
+    this.typingAccuracy = 100.0,
+    this.isTypingFinished = false,
     this.isProcessing = false,
   });
 
@@ -49,6 +53,8 @@ class LearningState {
     int? totalLoops,
     double? speechRate,
     Map<String, int>? mistakeBank,
+    double? typingAccuracy,
+    bool? isTypingFinished,
     bool? isProcessing,
   }) {
     return LearningState(
@@ -64,6 +70,8 @@ class LearningState {
       totalLoops: totalLoops ?? this.totalLoops,
       speechRate: speechRate ?? this.speechRate,
       mistakeBank: mistakeBank ?? this.mistakeBank,
+      typingAccuracy: typingAccuracy ?? this.typingAccuracy,
+      isTypingFinished: isTypingFinished ?? this.isTypingFinished,
       isProcessing: isProcessing ?? this.isProcessing,
     );
   }

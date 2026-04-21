@@ -1,97 +1,116 @@
 import 'dart:async';
-import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../theme/nova_theme.dart';
+import '../../controllers/learning_session_controller.dart';
 import '../lectures/widgets/nova_action_button.dart';
 
-class TypingTestScreen extends StatefulWidget {
+class TypingTestScreen extends ConsumerStatefulWidget {
   const TypingTestScreen({super.key});
 
   @override
-  State<TypingTestScreen> createState() => _TypingTestScreenState();
+  ConsumerState<TypingTestScreen> createState() => _TypingTestScreenState();
 }
 
-class _TypingTestScreenState extends State<TypingTestScreen> {
-  final String _targetText = 
-      "The plant cell wall is a complex matrix of cellulose, hemicellulose, and pectin. "
-      "Through the process of photosynthesis, plants convert light energy into chemical energy, "
-      "specifically glucose, by utilizing carbon dioxide and water within the chloroplasts.";
+class _TypingTestScreenState extends ConsumerState<TypingTestScreen> {
+  final FocusNode _focusNode = FocusNode();
+  final ScrollController _scrollController = ScrollController();
+  final GlobalKey _typingAreaKey = GlobalKey();
   
   String _inputText = "";
-  int _timerSeconds = 60;
-  Timer? _timer;
-  bool _isFinished = false;
-  final FocusNode _focusNode = FocusNode();
+  final Stopwatch _stopwatch = Stopwatch();
+  Timer? _statsTimer;
+  int _wpm = 0;
 
   @override
   void initState() {
     super.initState();
-    _startTimer();
-  }
-
-  void _startTimer() {
-    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (_timerSeconds > 0) {
-        setState(() {
-          _timerSeconds--;
-        });
-      } else {
-        _finishTest();
-      }
+    _stopwatch.start();
+    _startStatsTimer();
+    // Auto-focus after a short delay to ensure UI is ready
+    Future.delayed(const Duration(milliseconds: 400), () {
+      if (mounted) _focusNode.requestFocus();
     });
   }
 
-  void _finishTest() {
-    _timer?.cancel();
-    setState(() {
-      _isFinished = true;
+  void _startStatsTimer() {
+    _statsTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (mounted && _inputText.isNotEmpty) {
+        setState(() {
+          final minutes = _stopwatch.elapsed.inSeconds / 60;
+          if (minutes > 0) {
+            _wpm = ((_inputText.length / 5) / minutes).toInt();
+          }
+        });
+      }
     });
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
     _focusNode.dispose();
+    _scrollController.dispose();
+    _statsTimer?.cancel();
+    _stopwatch.stop();
     super.dispose();
   }
 
-  double get _accuracy {
-    if (_inputText.isEmpty) return 100.0;
-    int correct = 0;
-    for (int i = 0; i < _inputText.length; i++) {
-      if (i < _targetText.length && _inputText[i] == _targetText[i]) {
-        correct++;
-      }
-    }
-    return (correct / _inputText.length) * 100;
+  void _handleInputChange(String val) {
+    if (ref.read(learningSessionProvider).isTypingFinished) return;
+
+    setState(() {
+      _inputText = val;
+    });
+
+    // Notify controller for real-time accuracy and completion check
+    ref.read(learningSessionProvider.notifier).updateTypingProgress(val);
+    
+    // Auto-scroll logic
+    _scrollToCursor();
   }
 
-  int get _wpm {
-    if (_inputText.isEmpty) return 0;
-    int elapsedSeconds = 60 - _timerSeconds;
-    if (elapsedSeconds == 0) return 0;
-    double minutes = elapsedSeconds / 60;
-    int words = _inputText.length ~/ 5; // Standard WPM calc: 5 chars = 1 word
-    return (words / minutes).toInt();
+  void _scrollToCursor() {
+    // Basic heuristic for scrolling: keep the bottom of the typed text visible
+    // In a more advanced version, we'd use GlobalKeys for words, 
+    // but char-by-char RichText makes that complex.
+    // For now, we'll ensure the scroll position moves with content length.
+    if (_scrollController.hasClients) {
+      final maxScroll = _scrollController.position.maxScrollExtent;
+      final progress = _inputText.length / ref.read(learningSessionProvider).content.length;
+      _scrollController.animateTo(
+        maxScroll * progress,
+        duration: const Duration(milliseconds: 100),
+        curve: Curves.easeOut,
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final state = ref.watch(learningSessionProvider);
+    final targetText = state.content;
+    final isFinished = state.isTypingFinished;
+
     return Scaffold(
       backgroundColor: NovaColors.background,
       body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32),
+          padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Column(
             children: [
+              const SizedBox(height: 24),
+              _buildHeader(context),
               const SizedBox(height: 32),
-              _buildHeader(),
-              const SizedBox(height: 48),
-              _buildStatsRow(),
-              const SizedBox(height: 48),
-              Expanded(child: _buildTypingArea()),
-              if (_isFinished) _buildResultsFooter(),
+              _buildStatsRow(state.typingAccuracy),
               const SizedBox(height: 32),
+              Expanded(
+                child: _buildTypingArea(targetText, isFinished),
+              ),
+              if (isFinished) 
+                _buildResultsFooter()
+              else
+                _buildInputPrompt(),
+              const SizedBox(height: 24),
             ],
           ),
         ),
@@ -99,144 +118,106 @@ class _TypingTestScreenState extends State<TypingTestScreen> {
     );
   }
 
-  Widget _buildHeader() {
+  Widget _buildHeader(BuildContext context) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         IconButton(
-          onPressed: () => Navigator.pop(context),
-          icon: const Icon(Icons.close_rounded, color: Colors.white, size: 24),
-          padding: EdgeInsets.zero,
+          onPressed: () {
+            ref.read(learningSessionProvider.notifier).resetSession();
+            Navigator.pop(context);
+          },
+          icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 28),
         ),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          decoration: BoxDecoration(
-            color: NovaColors.accentLavender.withOpacity(0.1),
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: Row(
-            children: [
-              const Icon(Icons.timer_outlined, color: NovaColors.accentLavender, size: 16),
-              const SizedBox(width: 8),
-              Text(
-                '$_timerSeconds' 's',
-                style: const TextStyle(
-                  color: NovaColors.accentLavender,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ],
+        Text(
+          'Typing Test',
+          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+            fontWeight: FontWeight.bold,
+            color: Colors.white,
           ),
         ),
+        const SizedBox(width: 48), // Spacer to center title
       ],
     );
   }
 
-  Widget _buildStatsRow() {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceAround,
-      children: [
-        _buildStatItem('WPM', '$_wpm'),
-        _buildStatItem('ACCURACY', '${_accuracy.toInt()}%'),
-      ],
+  Widget _buildStatsRow(double accuracy) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
+      decoration: NovaTheme.glassDecoration(
+        color: Colors.white.withOpacity(0.05),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        children: [
+          _buildStatItem('WPM', '$_wpm', NovaColors.accentLavender),
+          Container(height: 40, width: 1, color: Colors.white10),
+          _buildStatItem('ACCURACY', '${accuracy.toInt()}%', accuracy > 90 ? NovaColors.accentLavender : Colors.redAccent),
+        ],
+      ),
     );
   }
 
-  Widget _buildStatItem(String label, String value) {
+  Widget _buildStatItem(String label, String value, Color color) {
     return Column(
       children: [
         Text(
           label,
           style: const TextStyle(
             color: NovaColors.textSecondary,
-            fontSize: 12,
+            fontSize: 10,
             fontWeight: FontWeight.bold,
-            letterSpacing: 2.0,
+            letterSpacing: 1.5,
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 4),
         Text(
           value,
-          style: Theme.of(context).textTheme.displaySmall?.copyWith(
-            fontSize: 48,
-            fontWeight: FontWeight.w800,
+          style: TextStyle(
+            color: color,
+            fontSize: 32,
+            fontWeight: FontWeight.w900,
+            fontFamily: 'NovaDisplay',
           ),
         ),
       ],
     );
   }
 
-  Widget _buildTypingArea() {
+  Widget _buildTypingArea(String targetText, bool isFinished) {
     return GestureDetector(
-      onTap: () => _focusNode.requestFocus(),
+      onTap: () {
+        if (!isFinished) _focusNode.requestFocus();
+      },
       child: Container(
-        padding: const EdgeInsets.all(32),
+        key: _typingAreaKey,
+        padding: const EdgeInsets.all(24),
         decoration: NovaTheme.glassDecoration(),
         child: Stack(
           children: [
-            // Visual Layer: Glow Engine
-            RichText(
-              text: TextSpan(
-                children: _targetText.split('').asMap().entries.map((entry) {
-                  int idx = entry.key;
-                  String char = entry.value;
-
-                  Color color = NovaColors.textSecondary.withOpacity(0.3); // Default un-typed
-                  List<Shadow>? shadows;
-                  
-                  if (idx < _inputText.length) {
-                    if (_inputText[idx] == char) {
-                      color = NovaColors.accentLavender;
-                      shadows = [
-                        Shadow(
-                          color: NovaColors.accentLavender.withOpacity(0.8),
-                          blurRadius: 10,
-                        ),
-                      ];
-                    } else {
-                      color = Colors.redAccent;
-                      shadows = [
-                        Shadow(
-                          color: Colors.redAccent.withOpacity(0.5),
-                          blurRadius: 8,
-                        ),
-                      ];
-                    }
-                  }
-
-                  return TextSpan(
-                    text: char,
-                    style: TextStyle(
-                      fontSize: 22,
-                      height: 1.6,
-                      color: color,
-                      fontWeight: idx < _inputText.length ? FontWeight.bold : FontWeight.normal,
-                      shadows: shadows,
-                      fontFamily: 'NovaDisplay',
-                    ),
-                  );
-                }).toList(),
+            SingleChildScrollView(
+              controller: _scrollController,
+              child: RichText(
+                textAlign: TextAlign.left,
+                text: TextSpan(
+                  children: _buildTextSpans(targetText),
+                ),
               ),
             ),
-
-            // Invisible Input Layer
-            if (!_isFinished)
+            if (!isFinished)
               Opacity(
                 opacity: 0,
                 child: TextField(
                   focusNode: _focusNode,
                   autofocus: true,
-                  onChanged: (val) {
-                    if (!_isFinished) {
-                      setState(() {
-                        _inputText = val;
-                      });
-                      if (_inputText.length >= _targetText.length) {
-                        _finishTest();
-                      }
-                    }
-                  },
+                  onChanged: _handleInputChange,
                   maxLines: null,
+                  enableSuggestions: false,
+                  autocorrect: false,
+                  cursorWidth: 0,
+                  decoration: const InputDecoration(
+                    border: InputBorder.none,
+                  ),
                 ),
               ),
           ],
@@ -245,12 +226,91 @@ class _TypingTestScreenState extends State<TypingTestScreen> {
     );
   }
 
+  List<InlineSpan> _buildTextSpans(String targetText) {
+    final spans = <InlineSpan>[];
+    
+    for (int i = 0; i < targetText.length; i++) {
+      final char = targetText[i];
+      Color color = NovaColors.textSecondary.withOpacity(0.2);
+      FontWeight weight = FontWeight.normal;
+      List<Shadow>? shadows;
+
+      if (i < _inputText.length) {
+        if (_inputText[i] == char) {
+          color = NovaColors.accentLavender;
+          weight = FontWeight.bold;
+          shadows = [
+            Shadow(
+              color: NovaColors.accentLavender.withOpacity(0.5),
+              blurRadius: 8,
+            ),
+          ];
+        } else {
+          color = Colors.redAccent;
+          weight = FontWeight.bold;
+          shadows = [
+            Shadow(
+              color: Colors.redAccent.withOpacity(0.4),
+              blurRadius: 6,
+            ),
+          ];
+        }
+      } else if (i == _inputText.length) {
+        // Current cursor position
+        color = Colors.white;
+        weight = FontWeight.bold;
+      }
+
+      spans.add(TextSpan(
+        text: char,
+        style: TextStyle(
+          color: color,
+          fontSize: 20,
+          fontWeight: weight,
+          shadows: shadows,
+          height: 1.5,
+        ),
+      ));
+    }
+    return spans;
+  }
+
+  Widget _buildInputPrompt() {
+    return const Padding(
+      padding: EdgeInsets.only(top: 16),
+      child: Text(
+        'TAP TO TYPE',
+        style: TextStyle(
+          color: Colors.white24,
+          fontSize: 12,
+          fontWeight: FontWeight.bold,
+          letterSpacing: 2,
+        ),
+      ),
+    );
+  }
+
   Widget _buildResultsFooter() {
     return Padding(
-      padding: const EdgeInsets.only(top: 32),
-      child: NovaActionButton(
-        label: 'Submit Results',
-        onPressed: () => Navigator.pop(context),
+      padding: const EdgeInsets.only(top: 24),
+      child: Column(
+        children: [
+          const Text(
+            'TEST COMPLETED',
+            style: TextStyle(
+              color: NovaColors.accentLavender,
+              fontWeight: FontWeight.bold,
+              letterSpacing: 2,
+            ),
+          ),
+          const SizedBox(height: 16),
+          NovaActionButton(
+            label: 'VIEW RESULTS',
+            onPressed: () {
+              ref.read(learningSessionProvider.notifier).showResults();
+            },
+          ),
+        ],
       ),
     );
   }

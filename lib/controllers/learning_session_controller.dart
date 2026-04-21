@@ -178,12 +178,94 @@ class LearningSessionController extends Notifier<LearningState> {
 
   void startTypingTest() {
     stopReading();
-    state = state.copyWith(currentStage: LearningStage.typing);
+    state = state.copyWith(
+      currentStage: LearningStage.typing,
+      typingAccuracy: 100.0,
+      isTypingFinished: false,
+    );
+  }
+
+  void updateTypingProgress(String input) {
+    if (state.content.isEmpty) return;
+
+    final target = state.content;
+    int correctCount = 0;
+    final length = input.length;
+
+    for (int i = 0; i < length && i < target.length; i++) {
+      if (input[i] == target[i]) {
+        correctCount++;
+      }
+    }
+
+    final accuracy = length > 0 ? (correctCount / length) * 100 : 100.0;
+    state = state.copyWith(typingAccuracy: accuracy);
+
+    // Auto-finish if full text reached
+    if (length >= target.length) {
+      completeTypingTest(input);
+    }
+  }
+
+  void completeTypingTest(String input) {
+    if (state.isTypingFinished) return;
+
+    _identifyMistakes(input);
+    state = state.copyWith(
+      isTypingFinished: true,
+      currentStage: LearningStage.results,
+    );
+  }
+
+  void _identifyMistakes(String input) {
+    // Tokenize target into speakable words
+    final targetWords = state.processedText.speakableWords;
+
+    // Tokenize input by whitespace and clean punctuation for comparison
+    final inputWords = input
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .map((w) => w.replaceAll(RegExp(r'[^\w\s\x27]'), '').toLowerCase())
+        .toList();
+
+    final mistakes = <String>[];
+    int inputPtr = 0;
+
+    for (final targetWord in targetWords) {
+      final cleanTarget =
+          targetWord.replaceAll(RegExp(r'[^\w\s\x27]'), '').toLowerCase();
+      bool foundMatch = false;
+
+      // Look ahead in the user input to find a match for the current target word.
+      // This handles missing words or extra words gracefully.
+      // We look ahead up to 3 words to resynchronize if a word was skipped.
+      for (int lookAhead = 0;
+          lookAhead < 3 && (inputPtr + lookAhead) < inputWords.length;
+          lookAhead++) {
+        if (inputWords[inputPtr + lookAhead] == cleanTarget) {
+          inputPtr += lookAhead + 1;
+          foundMatch = true;
+          break;
+        }
+      }
+
+      if (!foundMatch) {
+        mistakes.add(targetWord);
+      }
+    }
+
+    for (final word in mistakes) {
+      recordMistake(word);
+    }
   }
 
   void recordMistake(String word) {
+    // Clean and normalize the word before storing
+    final cleanWord = word.replaceAll(RegExp(r'[^\w\s\x27]'), '').toLowerCase();
+    if (cleanWord.isEmpty) return;
+
     final updatedBank = Map<String, int>.from(state.mistakeBank);
-    updatedBank[word] = (updatedBank[word] ?? 0) + 1;
+    updatedBank[cleanWord] = (updatedBank[cleanWord] ?? 0) + 1;
     state = state.copyWith(mistakeBank: updatedBank);
   }
 

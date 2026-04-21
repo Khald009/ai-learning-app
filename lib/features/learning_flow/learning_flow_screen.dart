@@ -5,6 +5,7 @@ import '../../controllers/learning_session_controller.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:file_picker/file_picker.dart';
 import 'reading_screen.dart';
+import 'typing_test_screen.dart';
 
 class LearningFlowScreen extends ConsumerWidget {
   const LearningFlowScreen({super.key});
@@ -307,83 +308,63 @@ class LearningFlowScreen extends ConsumerWidget {
     LearningState state,
     LearningSessionController controller,
   ) {
-    return Padding(
-      key: const ValueKey('typing'),
-      padding: const EdgeInsets.all(24.0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text(
-            'Active Recall: Typing Test',
-            style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 24),
-          TextField(
-            maxLines: 8,
-            decoration: InputDecoration(
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              hintText: 'Type exactly what you just read from memory...',
-              filled: true,
-              fillColor: Colors.grey.shade50,
-            ),
-            onChanged: (val) {
-              // Real-time diff parsing will be added in typing test milestone
-            },
-          ),
-          const SizedBox(height: 24),
-          ElevatedButton(
-            onPressed: () => controller.showResults(),
-            style: ElevatedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-            ),
-            child: const Text('Submit Validation'),
-          ),
-        ],
-      ),
-    );
+    return const TypingTestScreen(key: ValueKey('typing'));
   }
 
   // ─── Results Stage ─────────────────────────────────────────────────
 
   Widget _buildResultsView(LearningSessionController controller) {
+    final state = controller.state;
+    final accuracy = state.typingAccuracy;
+
     return Center(
       key: const ValueKey('results'),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Icon(Icons.check_circle, size: 80, color: Colors.green),
-          const SizedBox(height: 24),
-          const Text(
-            'Accuracy: 100%',
-            style: TextStyle(
-              fontSize: 32,
-              fontWeight: FontWeight.bold,
-              color: Colors.green,
+      child: Padding(
+        padding: const EdgeInsets.all(32.0),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              accuracy > 80 ? Icons.check_circle : Icons.stars_rounded,
+              size: 100,
+              color: accuracy > 80 ? Colors.green : Colors.orange,
             ),
-          ),
-          const SizedBox(height: 16),
-          const Text(
-            'Great job completing the recall test.',
-            style: TextStyle(fontSize: 18),
-          ),
-          const SizedBox(height: 48),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              OutlinedButton(
-                onPressed: () => controller.startMistakesReview(),
-                child: const Text('Review Mistakes'),
+            const SizedBox(height: 24),
+            Text(
+              'Accuracy: ${accuracy.toStringAsFixed(1)}%',
+              style: TextStyle(
+                fontSize: 40,
+                fontWeight: FontWeight.w900,
+                color: accuracy > 80 ? Colors.green : Colors.orange,
               ),
-              const SizedBox(width: 16),
-              ElevatedButton(
-                onPressed: () => controller.startAiQuiz(),
-                child: const Text('Take AI Quiz'),
-              ),
-            ],
-          ),
-        ],
+            ),
+            const SizedBox(height: 16),
+            Text(
+              accuracy > 80 ? 'Exceptional Recall!' : 'Good effort! Let\'s review.',
+              style: const TextStyle(fontSize: 20, color: Colors.grey),
+            ),
+            const SizedBox(height: 48),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => controller.startMistakesReview(),
+                    style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16)),
+                    child: const Text('Review Mistakes'),
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: () => controller.startAiQuiz(),
+                    style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16)),
+                    child: const Text('Take AI Quiz'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -391,25 +372,59 @@ class LearningFlowScreen extends ConsumerWidget {
   // ─── Mistakes Stage ────────────────────────────────────────────────
 
   Widget _buildMistakesView(LearningSessionController controller) {
-    return Center(
+    final mistakes = controller.state.mistakeBank;
+
+    return Padding(
       key: const ValueKey('mistakes'),
+      padding: const EdgeInsets.all(24.0),
       child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Icon(Icons.error_outline, size: 80, color: Colors.orange),
-          const SizedBox(height: 24),
           const Text(
             'Mistake Bank',
-            style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+            style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
           ),
-          const SizedBox(height: 16),
-          const Text(
-            'No mistakes recorded during this session.',
-            style: TextStyle(fontSize: 16, color: Colors.grey),
+          const SizedBox(height: 8),
+          Text(
+            'Words to focus on for better memorization',
+            style: TextStyle(fontSize: 16, color: Colors.grey.shade600),
           ),
-          const SizedBox(height: 32),
+          const SizedBox(height: 24),
+          Expanded(
+            child: mistakes.isEmpty
+                ? Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.thumb_up_alt_outlined, size: 64, color: Colors.grey.shade300),
+                        const SizedBox(height: 16),
+                        const Text('Zero mistakes! You\'re a pro.'),
+                      ],
+                    ),
+                  )
+                : ListView.builder(
+                    itemCount: mistakes.length,
+                    itemBuilder: (context, index) {
+                      final word = mistakes.keys.elementAt(index);
+                      final count = mistakes[word];
+                      return Card(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        child: ListTile(
+                          title: Text(word, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+                          trailing: Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: const BoxDecoration(color: Colors.redAccent, shape: BoxShape.circle),
+                            child: Text('$count', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+          const SizedBox(height: 24),
           ElevatedButton(
             onPressed: () => controller.startAiQuiz(),
+            style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16)),
             child: const Text('Proceed to AI Quiz'),
           ),
         ],
